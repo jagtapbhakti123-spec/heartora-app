@@ -837,7 +837,6 @@ elif (
 
     st.subheader("5. Listen to sample messages")
 
-    sample_component()
 
     st.divider()
 
