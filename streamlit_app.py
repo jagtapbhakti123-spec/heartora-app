@@ -837,7 +837,7 @@ elif (
     # SAVE DRAFT
     # ---------------------------------------------
 
-    st.subheader("6. Save your Heartora draft")
+    st.subheader("5. Save your Heartora draft")
 
     if st.button(
         "Save Heartora draft",
