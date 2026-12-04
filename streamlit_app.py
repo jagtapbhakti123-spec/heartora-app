@@ -580,7 +580,96 @@ SAMPLE_CSS = """
 }
 """
 
+
 SAMPLE_JS = r"""
+export default function(component) {
+
+    const root = component.parentElement;
+
+    const status = root.querySelector("#sampleStatus");
+    const buttons = root.querySelectorAll("[data-sample]");
+    const stopButton = root.querySelector("#stopSample");
+
+    if (!status || !buttons.length || !stopButton) {
+        return;
+    }
+
+    function playSample(message) {
+
+        if (!window.speechSynthesis ||
+            !window.SpeechSynthesisUtterance) {
+
+            status.textContent =
+                "Your browser does not support speech playback.";
+
+            return;
+        }
+
+        const speaker = window.speechSynthesis;
+
+        speaker.cancel();
+        speaker.resume();
+
+        const speech =
+            new SpeechSynthesisUtterance(message);
+
+        speech.lang = "en-IN";
+        speech.rate = 0.9;
+        speech.pitch = 1;
+        speech.volume = 1;
+
+        const voices = speaker.getVoices();
+
+        const voice =
+            voices.find(v => v.lang === "en-IN") ||
+            voices.find(v => v.lang.startsWith("en"));
+
+        if (voice) {
+            speech.voice = voice;
+        }
+
+        speech.onstart = () => {
+            status.textContent = "Playing sample...";
+        };
+
+        speech.onend = () => {
+            status.textContent = "Sample finished.";
+        };
+
+        speech.onerror = (event) => {
+            status.textContent =
+                "Playback error: " + event.error;
+        };
+
+        try {
+            speaker.speak(speech);
+            status.textContent = "Preparing sample...";
+        } catch (error) {
+            status.textContent =
+                "Error: " + error.message;
+        }
+    }
+
+    buttons.forEach(button => {
+        button.addEventListener("click", () => {
+            const message =
+                button.getAttribute("data-sample");
+
+            playSample(message);
+        });
+    });
+
+    stopButton.addEventListener("click", () => {
+        window.speechSynthesis.cancel();
+        status.textContent = "Playback stopped.";
+    });
+
+    return () => {
+        window.speechSynthesis.cancel();
+    };
+}
+"""
+
 export default function(component) {
 
     const root = component.parentElement;
