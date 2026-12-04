@@ -788,7 +788,7 @@ if page == "Home":
     st.markdown(
         """
         <p class="heartora-subtitle">
-        The Unspoken Bond — turn meaningful words
+        # The Unspoken Bond — turn meaningful words
         into memorable moments.
         </p>
         """,
