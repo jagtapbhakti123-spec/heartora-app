@@ -1,3 +1,2 @@
 
-streamlit>=1.39.0
-SpeechRecognition
+streamlit>=1.56.0
