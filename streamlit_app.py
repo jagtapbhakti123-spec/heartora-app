@@ -1,11 +1,9 @@
 
-
 import streamlit as st
-import speech_recognition as sr
-import io
+import base64
 
 # ==========================================
-# HEARTORA - THE UNSPOKEN BOND
+# HEARTORA
 # ==========================================
 
 st.set_page_config(
@@ -15,23 +13,23 @@ st.set_page_config(
 )
 
 # ==========================================
-# SESSION SETTINGS
+# SESSION STATE
 # ==========================================
 
-if "spoken_text" not in st.session_state:
-    st.session_state.spoken_text = ""
+defaults = {
+    "messages": [],
+    "background": "Lavender",
+    "dialogue": "",
+    "last_transcript": "",
+    "voice_bytes": None
+}
 
-if "messages" not in st.session_state:
-    st.session_state.messages = []
-
-if "background" not in st.session_state:
-    st.session_state.background = "Lavender"
-
-if "character_name" not in st.session_state:
-    st.session_state.character_name = ""
+for key, value in defaults.items():
+    if key not in st.session_state:
+        st.session_state[key] = value
 
 # ==========================================
-# PRIVATE DEVICE APPEARANCE
+# PRIVATE BACKGROUND
 # ==========================================
 
 backgrounds = {
@@ -50,6 +48,282 @@ st.markdown(
     </style>
     """,
     unsafe_allow_html=True
+)
+
+# ==========================================
+# LIVE DICTATION COMPONENT
+# ==========================================
+
+HTML = """
+<div id="heartora-box">
+    <div class="heartora-title">
+        🎙️ Heartora Live Voice Typing
+    </div>
+
+    <p>
+        Tap Start and speak. Your words will appear below.
+    </p>
+
+    <div class="heartora-buttons">
+        <button id="start-btn">🎙️ Start speaking</button>
+        <button id="stop-btn" disabled>⏹ Stop</button>
+    </div>
+
+    <div id="status">Ready to listen</div>
+
+    <div class="preview">
+        <strong>Your words:</strong>
+        <p id="live-text">Your spoken words will appear here...</p>
+    </div>
+
+    <div id="support-message"></div>
+</div>
+
+<style>
+#heartora-box {
+    padding: 18px;
+    border: 1px solid #d8c5ef;
+    border-radius: 15px;
+    background: white;
+    color: #292038;
+    font-family: sans-serif;
+}
+.heartora-title {
+    font-size: 20px;
+    font-weight: bold;
+    color: #6425C5;
+}
+.heartora-buttons {
+    display: flex;
+    gap: 10px;
+    margin: 15px 0;
+}
+#heartora-box button {
+    padding: 11px 17px;
+    border: none;
+    border-radius: 9px;
+    cursor: pointer;
+    background: #6425C5;
+    color: white;
+    font-weight: bold;
+}
+#heartora-box button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+#status {
+    color: #6425C5;
+    margin: 10px 0;
+}
+.preview {
+    padding: 14px;
+    background: #F4ECFF;
+    border-radius: 10px;
+    min-height: 80px;
+}
+#live-text {
+    white-space: pre-wrap;
+}
+#support-message {
+    color: #a33;
+    margin-top: 10px;
+}
+</style>
+"""
+
+JS = """
+export default function(component) {
+
+    const { parentElement, data, setStateValue } = component;
+
+    const startButton = parentElement.querySelector("#start-btn");
+    const stopButton = parentElement.querySelector("#stop-btn");
+    const status = parentElement.querySelector("#status");
+    const liveText = parentElement.querySelector("#live-text");
+    const support = parentElement.querySelector("#support-message");
+
+    const SpeechRecognition =
+        window.SpeechRecognition ||
+        window.webkitSpeechRecognition;
+
+    let recognition = null;
+    let mediaRecorder = null;
+    let mediaStream = null;
+    let audioChunks = [];
+    let finalTranscript = "";
+    let interimTranscript = "";
+    let active = false;
+
+    function showText() {
+        liveText.textContent =
+            (finalTranscript + " " + interimTranscript).trim()
+            || "Listening for your words...";
+    }
+
+    startButton.onclick = async () => {
+
+        if (!SpeechRecognition) {
+            support.textContent =
+                "Live speech recognition is not supported in this browser. Try an updated supported browser.";
+            return;
+        }
+
+        try {
+
+            mediaStream = await navigator.mediaDevices.getUserMedia({
+                audio: true
+            });
+
+            audioChunks = [];
+            finalTranscript = "";
+            interimTranscript = "";
+
+            mediaRecorder = new MediaRecorder(mediaStream);
+
+            mediaRecorder.ondataavailable = (event) => {
+                if (event.data.size > 0) {
+                    audioChunks.push(event.data);
+                }
+            };
+
+            mediaRecorder.onstop = async () => {
+
+                const audioBlob = new Blob(
+                    audioChunks,
+                    { type: mediaRecorder.mimeType || "audio/webm" }
+                );
+
+                const reader = new FileReader();
+
+                reader.onloadend = () => {
+
+                    const audioBase64 = reader.result;
+
+                    setStateValue(
+                        "transcript",
+                        finalTranscript.trim()
+                    );
+
+                    setStateValue(
+                        "audio_base64",
+                        audioBase64
+                    );
+                };
+
+                reader.readAsDataURL(audioBlob);
+
+                mediaStream.getTracks().forEach(
+                    track => track.stop()
+                );
+            };
+
+            mediaRecorder.start();
+
+            recognition = new SpeechRecognition();
+
+            recognition.lang = data.language || "en-IN";
+            recognition.continuous = true;
+            recognition.interimResults = true;
+
+            recognition.onresult = (event) => {
+
+                interimTranscript = "";
+
+                for (
+                    let i = event.resultIndex;
+                    i < event.results.length;
+                    i++
+                ) {
+
+                    const text = event.results[i][0].transcript;
+
+                    if (event.results[i].isFinal) {
+                        finalTranscript += text + " ";
+                    } else {
+                        interimTranscript += text;
+                    }
+                }
+
+                showText();
+            };
+
+            recognition.onerror = (event) => {
+                status.textContent =
+                    "Recognition issue: " + event.error;
+            };
+
+            recognition.onend = () => {
+                if (active) {
+                    status.textContent =
+                        "Listening stopped. Press Stop to finish.";
+                }
+            };
+
+            recognition.start();
+
+            active = true;
+
+            status.textContent = "Listening... Speak now!";
+            startButton.disabled = true;
+            stopButton.disabled = false;
+            showText();
+
+        } catch (error) {
+
+            support.textContent =
+                "Microphone could not start: " + error.message;
+        }
+    };
+
+    stopButton.onclick = () => {
+
+        active = false;
+
+        if (recognition) {
+            recognition.stop();
+        }
+
+        if (
+            mediaRecorder &&
+            mediaRecorder.state !== "inactive"
+        ) {
+            mediaRecorder.stop();
+        }
+
+        status.textContent = "Recording finished.";
+
+        startButton.disabled = false;
+        stopButton.disabled = true;
+    };
+
+    return () => {
+
+        active = false;
+
+        if (recognition) {
+            recognition.abort();
+        }
+
+        if (
+            mediaRecorder &&
+            mediaRecorder.state !== "inactive"
+        ) {
+            mediaRecorder.stop();
+        }
+
+        if (mediaStream) {
+            mediaStream.getTracks().forEach(
+                track => track.stop()
+            );
+        }
+    };
+}
+"""
+
+live_dictation = st.components.v2.component(
+    "heartora_live_dictation",
+    html=HTML,
+    js=JS
 )
 
 # ==========================================
@@ -77,7 +351,6 @@ st.sidebar.caption("The Unspoken Bond")
 if page == "Home":
 
     st.title("💜 Welcome to Heartora")
-
     st.subheader("Some connections need no words.")
 
     st.write(
@@ -86,8 +359,6 @@ if page == "Home":
     )
 
     st.divider()
-
-    st.header("Your emotional space")
 
     col1, col2 = st.columns(2)
 
@@ -98,22 +369,12 @@ if page == "Home":
         )
 
     with col2:
-        st.metric(
-            "Your characters",
-            0
-        )
+        st.metric("Your characters", 0)
 
     st.info(
-        "Create a talking-photo experience "
-        "by uploading a photograph and adding your voice."
+        "Create a talking photo by uploading "
+        "a photograph and adding your voice."
     )
-
-    if st.button("Create a Talking Photo"):
-        st.session_state.current_page = "Create Talking Photo"
-        st.switch_page if False else None
-        st.info(
-            "Choose 'Create Talking Photo' from the sidebar."
-        )
 
 # ==========================================
 # CREATE TALKING PHOTO
@@ -123,19 +384,17 @@ elif page == "Create Talking Photo":
 
     st.title("✨ Create your talking photo")
 
-    st.write(
-        "Give your photograph a voice and a message."
-    )
+    st.write("Give your photograph a voice and a message.")
 
     st.divider()
 
-    # CHARACTER DETAILS
+    # PHOTO
 
     st.header("1. Character details")
 
     character_name = st.text_input(
-        "Give your character a name",
-        placeholder="Enter character name"
+        "Character name",
+        placeholder="Enter a name"
     )
 
     photo = st.file_uploader(
@@ -143,7 +402,7 @@ elif page == "Create Talking Photo":
         type=["png", "jpg", "jpeg"]
     )
 
-    if photo is not None:
+    if photo:
         st.image(
             photo,
             caption=character_name or "Your character",
@@ -154,10 +413,10 @@ elif page == "Create Talking Photo":
 
     # LANGUAGE
 
-    st.header("2. Choose your language")
+    st.header("2. Choose your speaking language")
 
     language = st.selectbox(
-        "Select the language for voice recognition",
+        "Select language",
         ["English", "Hindi", "Marathi"]
     )
 
@@ -169,129 +428,82 @@ elif page == "Create Talking Photo":
 
     st.divider()
 
-    # TYPED MESSAGE
+    # LIVE DICTATION
 
-    st.header("3. Type your dialogue")
+    st.header("3. Speak and watch your words appear")
 
-    typed_message = st.text_area(
-        "Write what your character should say",
-        placeholder="Write your message here...",
-        height=130
+    st.write(
+        "Tap Start speaking. Your words should appear "
+        "while you speak. Tap Stop when finished."
     )
+
+    result = live_dictation(
+        data={"language": language_codes[language]},
+        key="heartora_dictation"
+    )
+
+    transcript = result.transcript or ""
+    audio_base64 = result.audio_base64 or ""
+
+    # UPDATE DIALOGUE
+
+    if (
+        transcript and
+        transcript != st.session_state.last_transcript
+    ):
+
+        st.session_state.dialogue = transcript
+        st.session_state.last_transcript = transcript
+
+    # SAVE ORIGINAL AUDIO IN SESSION
+
+    if audio_base64:
+
+        try:
+            audio_data = base64.b64decode(
+                audio_base64.split(",", 1)[1]
+            )
+
+            st.session_state.voice_bytes = audio_data
+
+        except Exception:
+            st.error("Could not process the voice recording.")
 
     st.divider()
 
-    # VOICE RECORDING
+    # EDITABLE DIALOGUE
 
-    st.header("4. Record your voice")
+    st.header("4. Your written dialogue")
 
-    st.write(
-        "Use your microphone to record your actual voice."
+    dialogue = st.text_area(
+        "Edit your message here",
+        key="dialogue",
+        height=150,
+        placeholder="Your dictated words will appear here. You can also type."
     )
 
-    recording = st.audio_input(
-        "🎙️ Record your message"
-    )
+    if st.session_state.voice_bytes:
 
-    if recording is not None:
+        st.success("Your original voice recording is ready.")
 
-        st.success("Your recording is ready!")
-
-        st.audio(
-            recording,
-            format="audio/wav"
-        )
+        st.audio(st.session_state.voice_bytes)
 
         st.download_button(
             "Download original voice recording",
-            data=recording,
-            file_name="heartora_voice.wav",
-            mime="audio/wav"
+            data=st.session_state.voice_bytes,
+            file_name="heartora_voice.webm",
+            mime="audio/webm"
         )
-
-        if st.button("Convert my voice into written text"):
-
-            recognizer = sr.Recognizer()
-
-            try:
-
-                audio_bytes = recording.getvalue()
-
-                audio_file = io.BytesIO(audio_bytes)
-
-                with sr.AudioFile(audio_file) as source:
-
-                    audio_data = recognizer.record(source)
-
-                converted_text = recognizer.recognize_google(
-                    audio_data,
-                    language=language_codes[language]
-                )
-
-                st.session_state.spoken_text = converted_text
-
-                st.success(
-                    "Your spoken message has been converted!"
-                )
-
-            except sr.UnknownValueError:
-
-                st.error(
-                    "Your speech was not clear. "
-                    "Please record again."
-                )
-
-            except sr.RequestError:
-
-                st.error(
-                    "Speech recognition service is unavailable. "
-                    "Check your internet connection."
-                )
-
-            except Exception as error:
-
-                st.error(f"Error: {error}")
-
-    # CONVERTED MESSAGE
-
-    st.divider()
-
-    st.header("5. Your written dialogue")
-
-    if st.session_state.spoken_text:
-
-        st.text_area(
-            "Converted voice message",
-            value=st.session_state.spoken_text,
-            height=120,
-            disabled=True
-        )
-
-    # FINAL MESSAGE
-
-    final_dialogue = (
-        st.session_state.spoken_text
-        if st.session_state.spoken_text
-        else typed_message
-    )
 
     st.divider()
 
     # PREVIEW
 
-    st.header("6. Preview your creation")
+    st.header("5. Preview")
 
-    if photo is not None:
-        st.image(
-            photo,
-            caption=character_name or "Your character"
-        )
+    st.write("**Character:**", character_name or "Unnamed")
 
-    st.write("**Character:**", character_name or "Not named")
-
-    st.write("**Dialogue:**", final_dialogue or "No dialogue yet")
-
-    # CREATE
+    st.write("**Dialogue:**", dialogue or "No dialogue yet")
 
     if st.button(
         "💜 Prepare my Heartora creation",
@@ -301,24 +513,22 @@ elif page == "Create Talking Photo":
         if photo is None:
             st.warning("Please upload a photograph.")
 
-        elif not final_dialogue.strip() and recording is None:
-            st.warning("Please type or record a message.")
+        elif not dialogue.strip():
+            st.warning("Please type or dictate a message.")
 
         else:
 
             st.session_state.messages.append({
                 "character": character_name,
-                "dialogue": final_dialogue,
+                "dialogue": dialogue,
                 "language": language
             })
 
-            st.success(
-                "Your Heartora creation is prepared!"
-            )
+            st.success("Your creation is prepared!")
 
             st.info(
-                "Actual AI lip-sync and talking-photo video "
-                "generation are the next development stage."
+                "AI talking-photo generation and lip-sync "
+                "will be added in a future stage."
             )
 
 # ==========================================
@@ -329,31 +539,24 @@ elif page == "My Conversations":
 
     st.title("💬 My Conversations")
 
-    if len(st.session_state.messages) == 0:
+    if not st.session_state.messages:
 
-        st.info("You haven't created any conversations yet.")
+        st.info("No conversations created yet.")
 
     else:
 
-        for index, message in enumerate(
+        for number, message in enumerate(
             st.session_state.messages,
             start=1
         ):
 
             with st.expander(
-                f"Conversation {index}: "
+                f"Conversation {number}: "
                 f"{message['character'] or 'Unnamed character'}"
             ):
 
-                st.write(
-                    "**Dialogue:**",
-                    message["dialogue"]
-                )
-
-                st.write(
-                    "**Language:**",
-                    message["language"]
-                )
+                st.write("**Dialogue:**", message["dialogue"])
+                st.write("**Language:**", message["language"])
 
 # ==========================================
 # SETTINGS
@@ -363,11 +566,11 @@ elif page == "Settings":
 
     st.title("⚙️ Heartora Settings")
 
-    st.subheader("Private appearance settings")
+    st.subheader("Private background settings")
 
     st.write(
-        "These appearance preferences are for this app session "
-        "on your device. They are not included in shared messages."
+        "This appearance preference is for your current "
+        "app session and is not included in shared messages."
     )
 
     selected_background = st.selectbox(
@@ -380,18 +583,12 @@ elif page == "Settings":
 
     st.session_state.background = selected_background
 
-    st.success(
-        "Your background preference has been applied."
-    )
-
     st.divider()
 
     st.subheader("About Heartora")
 
     st.write("Name: Heartora")
-
     st.write("Concept: The Unspoken Bond")
-
     st.write("Tagline: Some connections need no words.")
 
 # ==========================================
@@ -400,7 +597,4 @@ elif page == "Settings":
 
 st.divider()
 
-st.caption(
-    "💜 Heartora | The Unspoken Bond"
-)
-
+st.caption("💜 Heartora | The Unspoken Bond")
